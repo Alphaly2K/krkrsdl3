@@ -125,6 +125,7 @@ public:
     tBaseFreeTypeFace* GetBaseFace() { return Face; }
 
 private:
+    tTVPCharacterData* RasterizeGlyph(tjs_wchar code);
     bool LoadGlyphSlotFromCharcode(tjs_wchar code);
 };
 //---------------------------------------------------------------------------

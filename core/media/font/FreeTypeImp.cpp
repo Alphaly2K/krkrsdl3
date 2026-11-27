@@ -439,6 +439,59 @@ void tFreeTypeFace::SetHeight(int height)
  */
 tTVPCharacterData* tFreeTypeFace::GetGlyphFromCharcode(tjs_wchar code)
 {
+    auto* glyph = RasterizeGlyph(code);
+    if (!glyph || !glyph->GetData() || Height < 1 || Height > 64 ||
+        (Options & (TVP_FACE_OPTIONS_NO_ANTIALIASING | TVP_TF_UNDERLINE | TVP_TF_STRIKEOUT)))
+        return glyph;
+
+    // Software layers store logical pixels. Sample the outline twice per axis
+    // before blending into the layer, keeping the original bearings and advance.
+    const int logicalHeight = Height;
+    auto restore = [&]() { SetHeight(logicalHeight); };
+    tTVPCharacterData* dense = nullptr;
+    try
+    {
+        SetHeight(logicalHeight * 2);
+        dense = RasterizeGlyph(code);
+        restore();
+    }
+    catch (...)
+    {
+        restore();
+        glyph->Release();
+        throw;
+    }
+    if (!dense)
+        return glyph;
+    if (const auto* coverage = dense->GetData())
+    {
+        const auto sample = [&](int x, int y) -> unsigned {
+            if (x < 0 || y < 0 || x >= static_cast<int>(dense->BlackBoxX) ||
+                y >= static_cast<int>(dense->BlackBoxY))
+                return 0;
+            return coverage[y * dense->Pitch + x];
+        };
+        const int left = glyph->OriginX * 2 - dense->OriginX;
+        const int top = glyph->OriginY * 2 - dense->OriginY;
+        auto* output = glyph->GetData();
+        for (unsigned y = 0; y < glyph->BlackBoxY; ++y)
+        {
+            for (unsigned x = 0; x < glyph->BlackBoxX; ++x)
+            {
+                const int sx = left + static_cast<int>(x) * 2;
+                const int sy = top + static_cast<int>(y) * 2;
+                output[y * glyph->Pitch + x] = static_cast<tjs_uint8>(
+                    (sample(sx, sy) + sample(sx + 1, sy) +
+                     sample(sx, sy + 1) + sample(sx + 1, sy + 1) + 2) / 4);
+            }
+        }
+    }
+    dense->Release();
+    return glyph;
+}
+
+tTVPCharacterData* tFreeTypeFace::RasterizeGlyph(tjs_wchar code)
+{
     // グリフスロットにグリフを読み込み、寸法を取得する
     tGlyphMetrics metrics;
     if (!GetGlyphMetricsFromCharcode(code, metrics))
